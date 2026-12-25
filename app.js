@@ -1,4 +1,5 @@
 import {Chess} from 'https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm';
+import {loadEngine,parse,classify} from './engine.js';
 const $=id=>document.getElementById(id),F='abcdefgh',N={w:'White',b:'Black'},opp=c=>c=='w'?'b':'w';
 let G=null,view=0,sel=null,flip=false,mode='local',net=null,timer,shown='';
 function show(id){document.querySelectorAll('main').forEach(m=>m.hidden=m.id!=id)}
@@ -91,27 +92,17 @@ $('copy').onclick=()=>navigator.clipboard.writeText(net.code);
 const saved=localStorage.getItem('rca_room');if(saved&&window.RCA.url)rpc(saved,'join').then(enter).catch(()=>localStorage.removeItem('rca_room'));
 
 /* Stockfish: evaluations cached by FEN */
-const cache={};let sf,job=null;
-try{sf=new Worker(URL.createObjectURL(new Blob(['importScripts("https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js")'],{type:'text/javascript'})));
- sf.onmessage=e=>{const s=e.data;if(!job)return;const m=s.match(/multipv (\d) score (cp|mate) (-?\d+).* pv (\S+)/);
-  if(m&&!/bound/.test(s)){const sg=job.fen.split(' ')[1]=='w'?1:-1,x=sg*m[3],v=m[2]=='cp'?1/(1+Math.exp(-.00368*x)):x>0?1:0;
-   if(m[1]=='1')Object.assign(job,{v,best:m[4],t:m[2]=='cp'?(x>0?'+':'')+(x/100).toFixed(1):(x>0?'+':'-')+'M'+Math.abs(x)});else job.v2=v}
-  if(s.startsWith('bestmove')){cache[job.fen]=job;job=null;if(G){render()}}};
- sf.postMessage('setoption name MultiPV value 2');sf.onerror=()=>$('num').textContent='n/a'}catch(e){$('num').textContent='n/a'}
-function fens(){const c=new Chess(G.fen0),a=[c.fen()];for(const u of G.moves){c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});a.push(c.fen())}return a}
-function pump(){if(!sf||job||!G)return;for(const fen of fens()){if(cache[fen])continue;const c=new Chess(fen);
- if(c.isGameOver()){const m=c.isCheckmate(),w=c.turn()=='b';cache[fen]={v:m?+w:.5,t:m?(w?'1-0':'0-1'):'0.0'};continue}
- job={fen};sf.postMessage('position fen '+fen);sf.postMessage('go depth 12');return}}
-function evalBar(){const e=cache[fens()[view]];if(e){$('fill').style.height=e.v*100+'%';$('num').textContent=e.t}}
+const cache={};let sf=null,job=null,memo={};
+loadEngine().then(e=>{sf=e.w;sf.onmessage=m=>{const s=String(m.data);if(!job)return;parse(s,job);
+ if(s.startsWith('bestmove')){if(!job.drop)cache[job.fen]=job;job=null;if(G)render()}};pump()}).catch(()=>$('num').textContent='n/a');
+function hist(){const k=G.fen0+G.moves.join();if(memo.k!==k){const c=new Chess(G.fen0),f=[c.fen()],san=[];for(const u of G.moves){san.push(c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]}).san);f.push(c.fen())}memo={k,f,san}}return memo}
+const fens=()=>hist().f;
+function pump(){if(!sf||!G)return;const f=fens(),list=[f[view],f[view-1],...f].filter(Boolean);
+ for(const fen of list){if(cache[fen])continue;const c=new Chess(fen);if(c.isGameOver()){const m=c.isCheckmate(),w=c.turn()=='b';cache[fen]={v:m?+w:.5,t:m?(w?'1-0':'0-1'):'0.0'}}}
+ const want=list.find(x=>!cache[x]);
+ if(job){if(!cache[f[view]]&&job.fen!=f[view]&&!job.drop){job.drop=true;sf.postMessage('stop')}return}
+ if(want){job={fen:want};sf.postMessage('position fen '+want);sf.postMessage('go depth 12')}}
+function evalBar(){const e=cache[fens()[view]];$('num').textContent=e?e.t:'…';if(e)$('fill').style.height=e.v*100+'%'}
 const BOOK=['e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6','e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6','e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6','e4 c5 Nf3 Nc6','e4 e6 d4 d5','e4 c6 d4 d5','d4 d5 c4 e6 Nc3 Nf6','d4 d5 c4 c6','d4 Nf6 c4 g6 Nc3 Bg7','d4 Nf6 c4 e6','c4 e5','Nf3 d5 g3'];
-function label(i){const f=fens(),a=cache[f[i]],z=cache[f[i+1]],c=new Chess(f[i]),san=replay().history().slice(0,i+1).join(' ');
- if(G.first=='w'&&BOOK.some(l=>(l+' ').startsWith(san+' ')))return['📖','#c8a27a','Book'];
- if(c.moves().length==1)return['□ Forced','#aaa','Forced'];if(!a||!z)return;
- const me=c.turn(),val=e=>me=='w'?e:1-e,before=val(a.v),after=val(z.v),loss=before-after,best=a.best==G.moves[i];
- if(best||loss<.02){const u=G.moves[i],V={p:1,n:3,b:3,r:5,q:9,k:99},p=c.get(u.slice(0,2)),cap=c.get(u.slice(2,4));c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});
-  const to=u.slice(2,4),att=c.attackers(to,opp(me)),sac=V[p.type]>=3&&V[p.type]>(cap?V[cap.type]:0)+1&&att.length&&(!c.attackers(to,me).length||att.some(s=>V[c.get(s).type]<V[p.type]));
-  if(sac&&after>=.45&&before<.9)return['!!','#1bd1c4','Brilliant'];
-  if(best&&a.v2!=null&&before-val(a.v2)>.15)return['!','#5c9bd6','Great'];
-  return best?['★ Best','#81b64c','Best']:['👍 Excellent','#96bc4b','Excellent']}
- if(before>.85&&after<.65)return['✖ Miss','#ff7769','Missed win'];
- return loss<.05?['✓ Good','#95b776','Good']:loss<.1?['?!','#f7c631','Inaccuracy']:loss<.2?['?','#ffa459','Mistake']:['⛔??','#fa412d','Blunder']}
+function label(i){const h=hist(),san=h.san.slice(0,i+1).join(' ');
+ return classify(Chess,h.f[i],G.moves[i],cache[h.f[i]],cache[h.f[i+1]],G.first=='w'&&BOOK.some(l=>(l+' ').startsWith(san+' ')))}

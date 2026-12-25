@@ -1,0 +1,16 @@
+<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Engine audit</title>
+<body style="font:14px monospace;padding:12px"><h3>Engine audit (live output)</h3><pre id="o" style="white-space:pre-wrap">Loading…</pre>
+<script type="module">
+import {Chess} from 'https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm';
+import {loadEngine,parse,classify} from './engine.js';
+const o=document.getElementById('o'),log=s=>o.textContent+=s+'\n';
+try{const e=await loadEngine();o.textContent='';log(`Engine: ${e.name}\nFile: ${e.file} (${e.file.includes('wasm')?'WASM':'asm.js fallback'})\n${navigator.userAgent}\n`);
+let gaps=0,last=performance.now();setInterval(()=>{const n=performance.now();gaps=Math.max(gaps,n-last);last=n},50);
+const run=fen=>new Promise(ok=>{const j={fen};e.w.onmessage=m=>{const s=String(m.data);parse(s,j);if(s.startsWith('bestmove')){j.bm=s;ok(j)}};e.w.postMessage('position fen '+fen);e.w.postMessage('go depth 12')});
+const show=(n,j)=>log(`${n}\n FEN ${j.fen}\n depth ${j.depth} | score ${j.t} (White view) | mate ${j.mate??'-'}\n ${j.line}\n ${j.bm}`);
+for(const[n,fen,best,mate]of[['Mate in 1','6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1','d1d8',1],['Mate in 2','7k/8/8/8/8/8/R7/1R4K1 w - - 0 1',null,2]]){const j=await run(fen);show(n,j);log((j.mate===mate&&(!best||j.best==best)?' PASS':' FAIL')+'\n')}
+for(const[n,fen,u,expect]of[['Major blunder (Qg5??)','rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2','d8g5','Blunder'],['Clear best move (Nxg5)','rnb1kbnr/pppp1ppp/8/4p1q1/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3','f3g5',null],['Sacrifice (Morphy Qb8+)','4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 1','b3b8','Brilliant']]){
+ const a=await run(fen),c=new Chess(fen);c.move({from:u.slice(0,2),to:u.slice(2,4)});const z=await run(c.fen()),k=classify(Chess,fen,u,a,z)[2];show(n+' before',a);show(n+' after '+u,z);
+ log(` Label: ${k}\n ${(expect?k==expect:a.best==u)?'PASS':'FAIL'}\n`)}
+log(`Longest main-thread gap: ${Math.round(gaps)} ms\nDone.`)}catch(x){log('FAIL: '+x.message)}
+</script>
