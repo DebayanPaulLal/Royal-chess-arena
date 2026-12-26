@@ -35,7 +35,7 @@ begin
   if r.result is null then
    if k='move' and me=turn and (a->>'ply')::int=n and a->>'uci' ~ '^[a-h][1-8][a-h][1-8][qrbn]?$' then
     if me='w' then r.w:=r.w-el+r.inc; else r.b:=r.b-el+r.inc; end if;
-    r.moves:=r.moves||(a->>'uci'); r.ts:=now(); r.offer:=null; r.undo:=null; el:=0; changed:=true;
+    r.moves:=r.moves||(a->>'uci'); r.ts:=now(); r.offer:=null; r.undo:=case when r.undo='x' then 'x' end; el:=0; changed:=true;
    elsif k='undo' and n>0 and r.undo is distinct from 'x' then r.undo:=me; changed:=true;
    elsif k='undo_decline' and r.undo in ('w','b') then r.undo:=null; changed:=true;
    elsif k='undo_accept' and r.undo in ('w','b') and r.undo<>me and n>0 and (a->>'ply')::int=n then
@@ -63,3 +63,17 @@ begin
   'away',coalesce((case me when 'w' then r.bseen else r.wseen end)<now()-interval '8 seconds',false));
 end $$;
 grant execute on function rca(text,text,text,jsonb) to anon;
+
+-- v2.0: keep finished games for review
+create table if not exists rca_games(id bigserial primary key,code text,white text,black text,moves text[],result text,at timestamptz default now());
+alter table rca_games enable row level security;
+create or replace function rca_save() returns trigger language plpgsql security definer set search_path=public as $$
+begin insert into rca_games(code,white,black,moves,result) values(new.code,new.white,new.black,new.moves,new.result); return new; end $$;
+drop trigger if exists rca_save_t on rca_rooms;
+create trigger rca_save_t after update on rca_rooms for each row when (old.result is null and new.result is not null and cardinality(new.moves)>0) execute function rca_save();
+insert into rca_games(code,white,black,moves,result,at) select code,white,black,moves,coalesce(result,'unfinished'),coalesce(ts,now()) from rca_rooms r
+ where cardinality(moves)>0 and not exists(select 1 from rca_games g where g.code=r.code);
+create or replace function rca_history(t text) returns jsonb language sql security definer set search_path=public as $$
+ select coalesce(jsonb_agg(jsonb_build_object('moves',moves,'result',result,'you',case when white=t then 'w' else 'b' end,'at',at) order by at desc),'[]')
+ from (select * from rca_games where white=t or black=t order by at desc limit 30) x $$;
+grant execute on function rca_history(text) to anon;
