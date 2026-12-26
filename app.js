@@ -25,13 +25,17 @@ $('sound').onchange=e=>{try{localStorage.setItem('rca_sound',e.target.value)}cat
 function play(src,vol,at,dur){const g=ac.createGain(),t=ac.currentTime+at;g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);src.connect(g).connect(ac.destination);src.start(t);src.stop(t+dur)}
 function knock(freq,vol,at=0){const n=ac.createBufferSource(),b=ac.createBuffer(1,ac.sampleRate*.08,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.exp(-i/(d.length/8));n.buffer=b;const f=ac.createBiquadFilter();f.type='bandpass';f.frequency.value=freq;f.Q.value=2;n.connect(f);const g=ac.createGain();g.gain.value=vol;f.connect(g);const t=ac.currentTime+at;g.connect(ac.destination);n.start(t)}
 function tone(freq,at,dur){const o=ac.createOscillator();o.type='triangle';o.frequency.value=freq;play(o,.2,at,dur)}
+function body(f,vol,at=0){const o=ac.createOscillator();o.frequency.setValueAtTime(f,ac.currentTime+at);o.frequency.exponentialRampToValueAtTime(f*.6,ac.currentTime+at+.06);play(o,vol,at,.07)}
 function sfx(k){if(!ac||$('sound').value!='1')return;
- if(k=='click')knock(2400,.8);else if(k=='move')knock(800,2.2);else if(k=='capture'){knock(500,2.5);knock(1500,1.8,.05)}
- else if(k=='check'){knock(800,2);tone(880,.04,.15);tone(1175,.14,.2)}else if(k=='end')[523,659,784].forEach((f,i)=>tone(f,i*.14,.35))}
+ if(k=='click')body(520,.12);
+ else if(k=='move'){knock(1100,1.4);body(190,.55)}
+ else if(k=='capture'){knock(2300,2.4);knock(850,2,.018);body(140,.65)}
+ else if(k=='check'){knock(1100,1.4);body(190,.55);tone(740,.05,.12)}
+ else if(k=='end'){tone(392,0,.3);tone(523,.16,.5)}}
 document.addEventListener('click',e=>{if(e.target.closest('button'))sfx('click')});
 
 /* game state */
-function fresh(o){const first=o.first||'w';return{...o,first,fen0:`rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR ${first} KQkq - 0 1`,moves:[],w:o.base,b:o.base,at:null,result:null}}
+function fresh(o){const first=o.first||'w';return{...o,first,fen0:`rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR ${first} KQkq - 0 1`,moves:[],w:o.base,b:o.base,at:null,result:null,undone:null}}
 function replay(n){const c=new Chess(G.fen0);for(const u of G.moves.slice(0,n))c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});return c}
 function left(col){const c=replay();return Math.max(0,G[col]-(!G.result&&G.at!=null&&c.turn()==col?performance.now()-G.at:0))}
 function material(col){return replay().board().flat().some(p=>p&&p.color==col&&p.type!='k')}
@@ -44,7 +48,7 @@ function move(from,to,p){if(G.result||view!=G.moves.length)return;const c=replay
  if(ms[0].promotion&&!p)return ask('Promote to',[['Queen','q'],['Rook','r'],['Bishop','b'],['Knight','n']].map(([n,l])=>[n,()=>move(from,to,l)]));
  const u=from+to+(p||'');sel=null;
  if(net){send('move',{uci:u,ply:G.moves.length});return}
- const now=performance.now(),l=G.at==null?G[t]:left(t);if(l<=0)return tick();G[t]=l+G.inc;G.at=now;G.moves.push(u);view++;G.result=ending(replay())||null;render()}
+ const now=performance.now(),l=G.at==null?G[t]:left(t);if(l<=0)return tick();G[t]=l+G.inc;G.at=now;G.moves.push(u);G.undone=null;view++;G.result=ending(replay())||null;render()}
 
 function render(){const c=replay(view),h=replay().history(),last=G.moves[view-1],b=$('board'),legal=sel?c.moves({square:sel,verbose:true}):[];
  const bs=[c.fen(),sel,flip,last].join();if(bs!==b.dataset.bs||!b.firstChild){b.dataset.bs=bs;const taken=last&&b.querySelector(`[data-s=${last.slice(2,4)}] img`);b.innerHTML='';
@@ -66,7 +70,7 @@ function render(){const c=replay(view),h=replay().history(),last=G.moves[view-1]
  const top=flip?'w':'b';const V={p:1,n:3,b:3,r:5,q:9,k:0},taken=c.history({verbose:true}).filter(m=>m.captured),lead=c.board().flat().reduce((t,p)=>p?t+(p.color=='w'?1:-1)*V[p.type]:t,0);
  [top,opp(top)].forEach((col,i)=>{const got=taken.filter(m=>m.color==col).map(m=>m.captured).sort((x,y)=>V[x]-V[y]),up=col=='w'?lead:-lead;
   $(i?'pb':'pt').innerHTML=N[col]+(net?(col==net.color?' (You)':' (Opponent)'):' player')+`<span class="cap">${got.map(t=>`<img alt="captured ${t}" src="https://chessboardjs.com/img/chesspieces/wikipedia/${opp(col)}${t.toUpperCase()}.png">`).join('')}${up>0?`<em>+${up}</em>`:''}</span>`});
- $('undo').hidden=!!G.result;$('undo').disabled=!G.moves.length;
+ $('undo').hidden=!!G.result;$('undo').disabled=!G.moves.length||(net?net.undo=='x':G.undone===G.moves.length);
  $('ev').classList.toggle('flip',flip);$('again').hidden=!G.result;$('latest').disabled=view==G.moves.length;$('resign').hidden=$('draw').hidden=!!G.result;evalBar();tick();pump()}
 
 function resultText(){let[r,...why]=G.result.split(' ');why=why.join(' ');if(why=='timeout'&&!material(r)){r='d';why='timeout, no mating material'}return(r=='d'?'Draw':N[r]+' wins')+' by '+why}
@@ -93,7 +97,7 @@ function fsIcon(){const on=!!document.fullscreenElement;$('full').innerHTML=`<sv
 document.addEventListener('fullscreenchange',fsIcon);fsIcon();
 $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?document.documentElement.requestFullscreen():ask('This browser has no full screen. On iPhone, use Share > Add to Home Screen.',[['OK']]);
 $('resign').onclick=()=>ask('Resign this game?',[['Resign',()=>{if(net)return send('resign');G.result=opp(replay().turn())+' resignation';render()}],['Cancel']]);
-$('undo').onclick=()=>{if(net)return send('undo');ask('Undo the last move? Does the other player accept?',[['Accept',()=>{if(G.result||!G.moves.length)return;const t=replay().turn(),m=opp(t);G[t]=left(t);G[m]=Math.max(1000,G[m]-G.inc);G.moves.pop();G.at=G.moves.length?performance.now():null;view=G.moves.length;sel=null;shown=view+G.moves[view-1];render()}],['Decline']])};
+$('undo').onclick=()=>{if(net)return send('undo');ask('Undo the last move? Does the other player accept?',[['Accept',()=>{if(G.result||!G.moves.length)return;const t=replay().turn(),m=opp(t);G[t]=left(t);G[m]=Math.max(1000,G[m]-G.inc);G.moves.pop();G.undone=G.moves.length;G.at=G.moves.length?performance.now():null;view=G.moves.length;sel=null;shown=view+G.moves[view-1];render()}],['Decline']])};
 $('draw').onclick=()=>{if(net)return send('offer');ask('Draw offered. Does the other player accept?',[['Accept',()=>{G.result='d agreement';render()}],['Decline']])};
 function again(){if(net)return send('rematch');G=fresh(G);begin()}$('again').onclick=again;
 function leave(){clearInterval(timer);clearInterval(net?.poll);net?.ch&&net.sb.removeChannel(net.ch);net=null;G=null;localStorage.removeItem('rca_room');show('menu')}
@@ -118,7 +122,7 @@ function apply(d){if(d.ver<net.ver)return;net.ver=d.ver;net.color=d.you;net.away
  const sig=[d.moves.length,d.result,d.offer,d.rematch,d.undo].join();if(sig!=net.sig){net.sig=sig;sel=null;if(!d.result&&$('dlg').open&&!isNew)$('dlg').close();render();
   if(!d.result){const e=ending(replay());if(e)send('end',{result:e})}
   if(declined)ask('Undo request declined.',[['OK']]);
-  if(d.undo&&d.undo!=d.you&&!d.result)ask('Your opponent asks to undo the last move.',[['Accept',()=>send('undo_accept',{ply:d.moves.length})],['Decline',()=>send('undo_decline')]]);
+  if((d.undo=='w'||d.undo=='b')&&d.undo!=d.you&&!d.result)ask('Your opponent asks to undo the last move.',[['Accept',()=>send('undo_accept',{ply:d.moves.length})],['Decline',()=>send('undo_decline')]]);
   if(d.offer&&d.offer!=d.you&&!d.result)ask('Your opponent offers a draw.',[['Accept',()=>send('accept')],['Decline',()=>send('decline')]]);
   if(d.result&&d.rematch&&d.rematch!=d.you)ask('Your opponent wants a rematch.',[['Accept',()=>send('rematch')],['Main Menu',leave]])}else tick()}
 $('copy').onclick=()=>navigator.clipboard.writeText(net.code);
