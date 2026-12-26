@@ -72,7 +72,7 @@ function render(){const c=replay(view),h=replay().history(),last=G.moves[view-1]
  const top=flip?'w':'b';const V={p:1,n:3,b:3,r:5,q:9,k:0},taken=c.history({verbose:true}).filter(m=>m.captured),lead=c.board().flat().reduce((t,p)=>p?t+(p.color=='w'?1:-1)*V[p.type]:t,0);
  [top,opp(top)].forEach((col,i)=>{const got=taken.filter(m=>m.color==col).map(m=>m.captured).sort((x,y)=>V[x]-V[y]),up=col=='w'?lead:-lead;
   $(i?'pb':'pt').innerHTML=N[col]+(net?(col==net.color?' (You)':' (Opponent)'):G.review?(col==G.you?' (You)':''):G.bot?(col==G.bot?' · Bot':' (You)'):'')+`<span class="cap">${got.map(t=>`<img alt="captured ${t}" src="https://chessboardjs.com/img/chesspieces/wikipedia/${opp(col)}${t.toUpperCase()}.png">`).join('')}${up>0?`<em>+${up}</em>`:''}</span>`});
- $('undo').hidden=!!G.result;$('undo').disabled=!G.moves.length||(net?net.undo=='x':!!G.undone);
+ $('undo').hidden=!!G.result;$('undo').disabled=!G.moves.length||(net?net.undo=='x'||replay().turn()==net.color:!G.bot&&!!G.undone);
  $('ev').classList.toggle('flip',flip);$('again').hidden=!G.result;$('latest').disabled=view==G.moves.length;$('resign').hidden=$('draw').hidden=!!G.result;if(G.bot)$('draw').hidden=true;if(G.review)$('again').hidden=true;evalBar();tick();pump();coach();botThink()}
 
 function resultText(){let[r,...why]=G.result.split(' ');why=why.join(' ');if(why=='timeout'&&!material(r)){r='d';why='timeout, no mating material'}return(r=='d'?'Draw':N[r]+' wins')+' by '+why}
@@ -99,7 +99,7 @@ function fsIcon(){const on=!!document.fullscreenElement;$('full').innerHTML=`<sv
 document.addEventListener('fullscreenchange',fsIcon);fsIcon();
 $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?document.documentElement.requestFullscreen():ask('This browser has no full screen. On iPhone, use Share > Add to Home Screen.',[['OK']]);
 $('resign').onclick=()=>ask('Resign this game?',[['Resign',()=>{if(net)return send('resign');G.result=(G.bot||opp(replay().turn()))+' resignation';render()}],['Cancel']]);
-$('undo').onclick=()=>{if(net?net.undo=='x':G.undone)return;if(net)return send('undo');if(G.bot){if(!G.moves.length||G.result)return;G[replay().turn()]=left(replay().turn());G.moves.pop();if(replay().turn()==G.bot&&G.moves.length)G.moves.pop();G.undone=true;G.at=G.moves.length?performance.now():null;view=G.moves.length;sel=null;return render()}ask('Undo the last move? Does the other player accept?',[['Accept',()=>{if(G.result||!G.moves.length)return;const t=replay().turn(),m=opp(t);G[t]=left(t);G[m]=Math.max(1000,G[m]-G.inc);G.moves.pop();G.undone=true;G.at=G.moves.length?performance.now():null;view=G.moves.length;sel=null;shown=view+G.moves[view-1];render()}],['Decline']])};
+$('undo').onclick=()=>{if(net?net.undo=='x':G.undone)return;if(net)return send('undo',{ply:G.moves.length});if(G.bot){if(!G.moves.length||G.result)return;G[replay().turn()]=left(replay().turn());G.moves.pop();if(replay().turn()==G.bot&&G.moves.length)G.moves.pop();G.at=G.moves.length?performance.now():null;view=G.moves.length;sel=null;return render()}(()=>{if(G.result||!G.moves.length)return;const t=replay().turn(),m=opp(t);G[m]=Math.max(1000,G[m]-G.inc);G.moves.pop();G.undone=true;G.at=G.moves.length?performance.now():null;view=G.moves.length;sel=null;shown=view+G.moves[view-1];render()})()};
 $('draw').onclick=()=>{if(net)return send('offer');ask('Draw offered. Does the other player accept?',[['Accept',()=>{G.result='d agreement';render()}],['Decline']])};
 function again(){if(net)return send('rematch');G=fresh(G);begin()}$('again').onclick=again;
 function leave(){clearInterval(timer);clearInterval(net?.poll);net?.ch&&net.sb.removeChannel(net.ch);net=null;G=null;localStorage.removeItem('rca_room');show('menu')}
@@ -117,12 +117,14 @@ async function send(kind,a){const n=net;if(!n)return;if(kind!='get')n.busy=true;
 function apply(d){if(d.ver<net.ver)return;net.ver=d.ver;net.color=d.you;net.away=d.away;
  if(!d.ready){$('rc').textContent=d.code;$('wi').textContent=`${d.base/60000} min +${d.inc/1000} sec. You: ${N[d.you]||'random'}. Waiting for opponent…`;return show('wait')}
  const isNew=!G,follow=!G||view==G.moves.length;if(isNew){G=fresh(d);flip=d.you=='b'}
- if(d.moves.length<G.moves.length)shown=d.moves.length+d.moves.at(-1);
+ const back=d.moves.length<G.moves.length;
+ if(back)shown=d.moves.length+d.moves.at(-1);
  const declined=net.undo==d.you&&!d.undo&&d.moves.length==G.moves.length&&!d.result;net.undo=d.undo;
  Object.assign(G,{moves:d.moves,w:d.w,b:d.b,result:d.result,at:d.moves.length?performance.now():null});if(follow||view>d.moves.length)view=d.moves.length;
  if(isNew){begin();ask(`You are ${N[d.you]}. ${d.base/60000} min +${d.inc/1000} sec`,[['OK']])}
  const sig=[d.moves.length,d.result,d.offer,d.rematch,d.undo].join();if(sig!=net.sig){net.sig=sig;sel=null;if(!d.result&&$('dlg').open&&!isNew)$('dlg').close();render();
   if(!d.result){const e=ending(replay());if(e)send('end',{result:e})}
+  if(back)ask('A move was undone.',[['OK']]);
   if(declined)ask('Undo request declined.',[['OK']]);
   if((d.undo=='w'||d.undo=='b')&&d.undo!=d.you&&!d.result)ask('Your opponent asks to undo the last move.',[['Accept',()=>send('undo_accept',{ply:d.moves.length})],['Decline',()=>send('undo_decline')]]);
   if(d.offer&&d.offer!=d.you&&!d.result)ask('Your opponent offers a draw.',[['Accept',()=>send('accept')],['Decline',()=>send('decline')]]);
@@ -163,7 +165,7 @@ async function history_(){const L=$('list');L.textContent='Loading…';let games
  if(window.RCA.url)try{const{data,error}=await(await client()).rpc('rca_history',{t:token});if(error)throw error;games=games.concat(data.map(g=>({...g,kind:'Online',result:g.result.replace(/^w /,'White wins: ').replace(/^b /,'Black wins: ').replace(/^d /,'Draw: ')})))}catch(e){note='Online games unavailable. Run the new supabase.sql.'}
  L.textContent=note;games.sort((a,b)=>new Date(b.at)-new Date(a.at)).forEach(g=>{const b=document.createElement('button');b.textContent=`${g.kind} · ${g.result} · ${Math.ceil(g.moves.length/2)} moves · ${new Date(g.at).toLocaleDateString()}`;b.onclick=()=>review(g.moves,g.result,g.you);L.append(b)});
  if(!games.length)L.append('No saved games yet.')}
-function coach(){const el=$('coach');el.hidden=!G.review;if(!G.review)return;const f=fens(),done=f.filter(x=>cache[x]).length;
+function coach(){const el=$('coach');el.hidden=!G.review&&!G.bot;if(G.bot){live(el);return}if(!G.review)return;const f=fens(),done=f.filter(x=>cache[x]).length;
  if(done<f.length){el.textContent=`Coach is studying the game… ${done}/${f.length}`;return}
  const bad=[],acc={w:[],b:[]};G.moves.forEach((u,i)=>{const c=i%2?'b':'w',v=x=>c=='w'?x:1-x,loss=Math.max(0,v(cache[f[i]].v)-v(cache[f[i+1]].v))*100;acc[c].push(Math.min(100,103.17*Math.exp(-.0435*loss)-3.17));if(/Miss|Mistake|Blunder|Inaccuracy/.test(label(i)?.[2]))bad.push(i+1)});
  const avg=a=>a.length?Math.round(a.reduce((x,y)=>x+y,0)/a.length):'-';
@@ -175,3 +177,14 @@ function coach(){const el=$('coach');el.hidden=!G.review;if(!G.review)return;con
  else text+=`\n\n${bad.length} moves to learn from. Tap Next mistake.`;
  el.textContent='Coach: '+text;const nav=(t,n)=>{const b=document.createElement('button');b.textContent=t;b.onclick=()=>{view=n;sel=null;render()};el.append(b)};
  el.append(document.createElement('br'));if(view)nav('◀',view-1);if(view<G.moves.length)nav('▶',view+1);const n=bad.find(x=>x>view);if(n)nav('Next mistake',n)}
+
+function live(el){const f=fens();let i=G.moves.length-1;while(i>=0&&(i%2?'b':'w')==G.bot)i--;
+ if(i<0){el.textContent='Coach: Make your move. I will tell you how good it was.';return}
+ const a=cache[f[i]],z=cache[f[i+1]];if(!a||!z){el.textContent='Coach: Let me look at that move…';return}
+ const u=G.moves[i],k=label(i),san=hist().san[i],bad=/Miss|Mistake|Blunder|Inaccuracy/.test(k?.[2]);
+ const name=(fen,m)=>{try{return new Chess(fen).move({from:m.slice(0,2),to:m.slice(2,4),promotion:m[4]})}catch(e){}};
+ const best=a.best&&name(f[i],a.best),reply=z.best&&name(f[i+1],z.best),P={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen'};
+ let t=`Coach: ${san} is ${k?k[2].toLowerCase():'played'}.`;
+ if(best&&a.best!=u)t+=bad?` You should have played ${best.san}.`:` ${best.san} was also worth a look.`;
+ if(bad){if(reply?.captured)t+=` Your move allows ${reply.san}, taking your ${P[reply.captured]}.`;else if(reply)t+=` Watch out for ${reply.san}.`;t+=' Tap Undo to try again.'}
+ el.textContent=t}
