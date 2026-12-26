@@ -165,26 +165,31 @@ async function history_(){const L=$('list');L.textContent='Loading…';let games
  if(window.RCA.url)try{const{data,error}=await(await client()).rpc('rca_history',{t:token});if(error)throw error;games=games.concat(data.map(g=>({...g,kind:'Online',result:g.result.replace(/^w /,'White wins: ').replace(/^b /,'Black wins: ').replace(/^d /,'Draw: ')})))}catch(e){note='Online games unavailable. Run the new supabase.sql.'}
  L.textContent=note;games.sort((a,b)=>new Date(b.at)-new Date(a.at)).forEach(g=>{const b=document.createElement('button');b.textContent=`${g.kind} · ${g.result} · ${Math.ceil(g.moves.length/2)} moves · ${new Date(g.at).toLocaleDateString()}`;b.onclick=()=>review(g.moves,g.result,g.you);L.append(b)});
  if(!games.length)L.append('No saved games yet.')}
-function coach(){const el=$('coach');el.hidden=!G.review&&!G.bot;if(G.bot){live(el);return}if(!G.review)return;const f=fens(),done=f.filter(x=>cache[x]).length;
- if(done<f.length){el.textContent=`Coach is studying the game… ${done}/${f.length}`;return}
- const bad=[],acc={w:[],b:[]};G.moves.forEach((u,i)=>{const c=i%2?'b':'w',v=x=>c=='w'?x:1-x,loss=Math.max(0,v(cache[f[i]].v)-v(cache[f[i+1]].v))*100;acc[c].push(Math.min(100,103.17*Math.exp(-.0435*loss)-3.17));if(/Miss|Mistake|Blunder|Inaccuracy/.test(label(i)?.[2]))bad.push(i+1)});
- const avg=a=>a.length?Math.round(a.reduce((x,y)=>x+y,0)/a.length):'-';
- const name=(fen,u)=>{try{return new Chess(fen).move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]})}catch(e){}};
- let text=`Estimated accuracy: White ${avg(acc.w)}%, Black ${avg(acc.b)}%`;
- if(view){const a=cache[f[view-1]],z=cache[f[view]],u=G.moves[view-1],k=label(view-1),best=a.best&&name(f[view-1],a.best),reply=z.best&&name(f[view],z.best),sg=(view-1)%2?-1:1,P={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen'};
-  text+=`\n\n${hist().san[view-1]}: ${k?k[2]:''} (${a.t} → ${z.t})`;
-  if(bad.includes(view)){if(best&&a.best!=u)text+=`\nBetter was ${best.san}.`;if(a.mate*sg>0)text+=` You had a forced mate.`;if(z.mate*sg<0)text+=`\nThis allows a forced mate.`;else if(reply?.captured)text+=`\nIt lets your opponent play ${reply.san}, taking a ${P[reply.captured]}.`;else if(reply)text+=`\nThe strongest reply is ${reply.san}.`}}
- else text+=`\n\n${bad.length} moves to learn from. Tap Next mistake.`;
- el.textContent='Coach: '+text;const nav=(t,n)=>{const b=document.createElement('button');b.textContent=t;b.onclick=()=>{view=n;sel=null;render()};el.append(b)};
- el.append(document.createElement('br'));if(view)nav('◀',view-1);if(view<G.moves.length)nav('▶',view+1);const n=bad.find(x=>x>view);if(n)nav('Next mistake',n)}
-
-function live(el){const f=fens();let i=G.moves.length-1;while(i>=0&&(i%2?'b':'w')==G.bot)i--;
- if(i<0){el.textContent='Coach: Make your move. I will tell you how good it was.';return}
- const a=cache[f[i]],z=cache[f[i+1]];if(!a||!z){el.textContent='Coach: Let me look at that move…';return}
- const u=G.moves[i],k=label(i),san=hist().san[i],bad=/Miss|Mistake|Blunder|Inaccuracy/.test(k?.[2]);
- const name=(fen,m)=>{try{return new Chess(fen).move({from:m.slice(0,2),to:m.slice(2,4),promotion:m[4]})}catch(e){}};
- const best=a.best&&name(f[i],a.best),reply=z.best&&name(f[i+1],z.best),P={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen'};
- let t=`Coach: ${san} is ${k?k[2].toLowerCase():'played'}.`;
- if(best&&a.best!=u)t+=bad?` You should have played ${best.san}.`:` ${best.san} was also worth a look.`;
- if(bad){if(reply?.captured)t+=` Your move allows ${reply.san}, taking your ${P[reply.captured]}.`;else if(reply)t+=` Watch out for ${reply.san}.`;t+=' Tap Undo to try again.'}
- el.textContent=t}
+const PIECE={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen'},BAD=/Miss|Mistake|Blunder|Inaccuracy/;
+const sanOf=(fen,m)=>{try{return new Chess(fen).move({from:m.slice(0,2),to:m.slice(2,4),promotion:m[4]}).san}catch(e){}};
+const mover=i=>i%2?'b':'w';
+/* feedback on one of YOUR moves */
+function advice(i){const f=fens(),a=cache[f[i]],z=cache[f[i+1]],u=G.moves[i],k=label(i),san=hist().san[i];
+ let t=`Your move ${san}: ${k?k[2]:'played'}.`;const best=a.best&&sanOf(f[i],a.best);
+ if(!BAD.test(k?.[2]))return t+(best&&a.best!=u?` ${best} was also a good idea.`:' Well played.');
+ const c=new Chess(f[i+1]),r=z.best&&c.moves({verbose:true}).find(m=>m.from+m.to+(m.promotion||'')==z.best);
+ if(r)t+=`\nWhat went wrong: it allows ${r.san}${r.captured?', taking your '+PIECE[r.captured]:''}.`;
+ if(best&&a.best!=u)t+=`\nYou should have played ${best}.`;
+ return t+'\nNext time: '+(r?.captured?'before moving, check which of your pieces can be captured.':z.mate!=null?'check your king’s safety before anything else.':'look at your opponent’s checks, captures and threats first.')}
+function button(el,text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;el.append(b)}
+function live(el){const f=fens(),me=opp(G.bot);let i=G.moves.length-1;while(i>=0&&mover(i)!=me)i--;
+ const now=cache[f[f.length-1]],turn=replay().turn()==me&&!G.result,tip=turn&&now?.best?`\n\nNow try: ${sanOf(f[f.length-1],now.best)}`:'';
+ if(i<0){el.textContent='Coach: I will judge your moves only.'+tip;return}
+ if(!cache[f[i]]||!cache[f[i+1]]){el.textContent='Coach: Let me look at your move…';return}
+ el.textContent='Coach: '+advice(i)+tip}
+function coach(){const el=$('coach');el.hidden=!G.review&&!G.bot;if(G.bot)return live(el);if(!G.review)return;
+ const f=fens(),done=f.filter(x=>cache[x]).length;if(done<f.length){el.textContent=`Coach is studying the game… ${done}/${f.length}`;return}
+ const me=G.you||G.side||'w',bad=[],acc=[];G.moves.forEach((u,i)=>{if(mover(i)!=me)return;const v=x=>me=='w'?x:1-x,loss=Math.max(0,v(cache[f[i]].v)-v(cache[f[i+1]].v))*100;acc.push(Math.min(100,103.17*Math.exp(-.0435*loss)-3.17));if(BAD.test(label(i)?.[2]))bad.push(i+1)});
+ let t=`Coaching you as ${N[me]}. Accuracy about ${acc.length?Math.round(acc.reduce((x,y)=>x+y,0)/acc.length):'-'}%.`;
+ if(!view)t+=`\n\nYou have ${bad.length} moves to learn from.`;
+ else if(mover(view-1)==me)t+='\n\n'+advice(view-1);
+ else{const b=cache[f[view]].best;t+=`\n\nYour opponent played ${hist().san[view-1]}.`+(b?` Your best answer: ${sanOf(f[view],b)}.`:'')}
+ el.textContent='Coach: '+t;el.append(document.createElement('br'));const go=n=>()=>{view=n;sel=null;render()};
+ if(view)button(el,'◀',go(view-1));if(view<G.moves.length)button(el,'▶',go(view+1));
+ const n=bad.find(x=>x>view);if(n)button(el,'My next mistake',go(n));
+ if(!G.you)button(el,'I played '+N[opp(me)],()=>{G.side=opp(me);flip=G.side=='b';render()})}
