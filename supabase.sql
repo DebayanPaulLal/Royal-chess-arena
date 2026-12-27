@@ -35,10 +35,10 @@ begin
   if r.result is null then
    if k='move' and me=turn and (a->>'ply')::int=n and a->>'uci' ~ '^[a-h][1-8][a-h][1-8][qrbn]?$' then
     if me='w' then r.w:=r.w-el+r.inc; else r.b:=r.b-el+r.inc; end if;
-    r.moves:=r.moves||(a->>'uci'); r.ts:=now(); r.offer:=null; r.undo:=case when r.undo='x' then 'x' end; el:=0; changed:=true;
-   elsif k='undo' and r.undo is distinct from 'x' and me<>turn and n>0 and (a->>'ply')::int=n then
+    r.moves:=r.moves||(a->>'uci'); r.ts:=now(); r.offer:=null; el:=0; changed:=true;
+   elsif k='undo' and position(me in coalesce(r.undo,''))=0 and me<>turn and n>0 and (a->>'ply')::int=n then
     if turn='w' then r.b:=greatest(r.b-r.inc,1000); else r.w:=greatest(r.w-r.inc,1000); end if;
-    r.moves:=r.moves[1:n-1]; r.ts:=case when n>1 then now() end; r.undo:='x'; r.offer:=null; el:=0; changed:=true;
+    r.moves:=r.moves[1:n-1]; r.ts:=case when n>1 then now() end; r.undo:=coalesce(r.undo,'')||me; r.offer:=null; el:=0; changed:=true;
    elsif k='resign' then r.result:=(case me when 'w' then 'b' else 'w' end)||' resignation'; changed:=true;
    elsif k='offer' then r.offer:=me; changed:=true;
    elsif k='accept' and r.offer<>me then r.result:='d agreement'; changed:=true;

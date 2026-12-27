@@ -14,7 +14,11 @@ function cfg(){$('ct').hidden=$('time').value!='c';$('ci').hidden=$('inc').value
 ['time','inc','color','cmin','csec'].forEach(i=>$(i).oninput=cfg);
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{let g=b.dataset.go;if(g=='online'&&!window.RCA.url)return ask('Online play needs Supabase keys in config.js. See README.',[['OK']]);
  if(g=='hist')history_();if(g=='create'||g=='local'||g=='bot'){mode=g=='create'?'online':g;$('cl').textContent=mode=='local'?'Side at bottom':'Your colour';$('lv').hidden=mode!='bot';opt('color',[['w','White'],['b','Black'],['r','Random']]);$('start').textContent=mode=='online'?'Create Room':'Start Game';cfg();g='setup'}show(g)});
-$('theme').onchange=e=>document.documentElement.style.setProperty('--d',e.target.value);
+let three=false;
+async function style(v){const root=document.documentElement;$('theme').value=v;root.classList.toggle('wood',v=='wood');root.classList.toggle('v3',v=='3d');if(v[0]=='#')root.style.setProperty('--d',v);
+ try{localStorage.setItem('rca_style',v)}catch(e){}
+ if(v=='3d'&&!three){three=true;try{(await import('./board3d.js')).init($('b3'),$('board'),el=>el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true})))}catch(e){three=false;$('b3').replaceChildren();style('wood');ask('3D could not start on this device. Showing the wooden board.',[['OK']])}}}
+$('theme').onchange=e=>style(e.target.value);
 let anim=260,dropped=false;$('anim').onchange=e=>anim=+e.target.value;
 
 /* sound: generated in the browser, no audio files */
@@ -37,7 +41,7 @@ function synth(k){
 document.addEventListener('click',e=>{if(e.target.closest('button'))sfx('click')});
 
 /* game state */
-function fresh(o){const first=o.first||'w';return{...o,first,fen0:`rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR ${first} KQkq - 0 1`,moves:[],w:o.base,b:o.base,at:null,result:null,undone:null,saved:false}}
+function fresh(o){const first=o.first||'w';return{...o,first,fen0:`rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR ${first} KQkq - 0 1`,moves:[],w:o.base,b:o.base,at:null,result:null,used:'',saved:false}}
 function replay(n){const c=new Chess(G.fen0);for(const u of G.moves.slice(0,n))c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});return c}
 function left(col){const c=replay();return Math.max(0,G[col]-(!G.result&&G.at!=null&&c.turn()==col?performance.now()-G.at:0))}
 function material(col){return replay().board().flat().some(p=>p&&p.color==col&&p.type!='k')}
@@ -72,7 +76,7 @@ function render(){const c=replay(view),h=replay().history(),last=G.moves[view-1]
  const top=flip?'w':'b';const V={p:1,n:3,b:3,r:5,q:9,k:0},taken=c.history({verbose:true}).filter(m=>m.captured),lead=c.board().flat().reduce((t,p)=>p?t+(p.color=='w'?1:-1)*V[p.type]:t,0);
  [top,opp(top)].forEach((col,i)=>{const got=taken.filter(m=>m.color==col).map(m=>m.captured).sort((x,y)=>V[x]-V[y]),up=col=='w'?lead:-lead;
   $(i?'pb':'pt').innerHTML=N[col]+(net?(col==net.color?' (You)':' (Opponent)'):G.review?(col==G.you?' (You)':''):G.bot?(col==G.bot?' · Bot':' (You)'):'')+`<span class="cap">${got.map(t=>`<img alt="captured ${t}" src="https://chessboardjs.com/img/chesspieces/wikipedia/${opp(col)}${t.toUpperCase()}.png">`).join('')}${up>0?`<em>+${up}</em>`:''}</span>`});
- $('undo').hidden=!!G.result;$('undo').disabled=!G.moves.length||(net?net.undo=='x'||replay().turn()==net.color:!G.bot&&!!G.undone);
+ $('undo').hidden=!!G.result;$('undo').disabled=!G.moves.length||(net?(net.undo||'').includes(net.color)||replay().turn()==net.color:!G.bot&&G.used.includes(opp(replay().turn())));
  $('ev').classList.toggle('flip',flip);$('again').hidden=!G.result;$('latest').disabled=view==G.moves.length;$('resign').hidden=$('draw').hidden=!!G.result;if(G.bot)$('draw').hidden=true;if(G.review)$('again').hidden=true;evalBar();tick();pump();coach();botThink()}
 
 function resultText(){let[r,...why]=G.result.split(' ');why=why.join(' ');if(why=='timeout'&&!material(r)){r='d';why='timeout, no mating material'}return(r=='d'?'Draw':N[r]+' wins')+' by '+why}
@@ -80,13 +84,13 @@ let announced=false;
 function tick(){if(!G)return;$('ct0').hidden=$('ct1').hidden=!!G.review;if(G.review){$('status').textContent=G.review;return}const t=replay().turn(),top=flip?'w':'b';
  if(!net&&!G.result&&G.at!=null&&left(t)<=0){G[t]=0;G.result=opp(t)+' timeout';return render()}
  [top,opp(top)].forEach((col,i)=>{const ms=left(col),e=$('ct'+i),s=Math.ceil(ms/1000);e.textContent=ms<10000?(ms/1000).toFixed(1):Math.floor(s/60)+':'+String(s%60).padStart(2,'0');e.classList.toggle('on',!G.result&&t==col)});
- $('status').textContent=G.result?resultText():net&&net.away?'Opponent disconnected. Waiting for them to rejoin…':N[t]+' to move'+(net&&net.undo==net.color?' · Undo requested…':'');
+ $('status').textContent=G.result?resultText():net&&net.away?'Opponent disconnected. Waiting for them to rejoin…':N[t]+' to move';
  if(!G.result)announced=false;else if(!announced){announced=true;sfx('end');if(!net)store();$('again').hidden=false;$('resign').hidden=$('draw').hidden=true;ask(resultText(),[['Play Again',again],['Return to Main Menu',leave],['Review game',()=>{const m=[...G.moves],r=resultText(),y=net?net.color:G.bot?opp(G.bot):null;leave();review(m,r,y)}],['View board']])}}
 
 /* input: tap and drag */
 let drag=null;
 const sqAt=e=>document.elementFromPoint(e.clientX,e.clientY)?.closest('.sq')?.dataset.s;
-$('board').onpointerdown=e=>{const q=e.target.closest('.sq'),s=q?.dataset.s;if(!s||!G)return;e.preventDefault();e.target.releasePointerCapture?.(e.pointerId);const c=replay(view),p=c.get(s);
+$('board').onpointerdown=e=>{const q=e.target.closest('.sq'),s=q?.dataset.s;if(!s||!G)return;e.preventDefault();try{e.target.releasePointerCapture(e.pointerId)}catch(x){}const c=replay(view),p=c.get(s);
  if(sel&&sel!=s&&c.moves({square:sel,verbose:true}).some(m=>m.to==s))return move(sel,s);
  sel=p&&p.color==c.turn()&&(!net||p.color==net.color)&&p.color!=G.bot&&view==G.moves.length?s:null;drag=sel?{s,x:e.clientX,y:e.clientY}:null;if(sel)sfx('click');render()};
 const dragImg=()=>$('board').querySelector(`[data-s=${drag.s}] img`);
@@ -99,7 +103,7 @@ function fsIcon(){const on=!!document.fullscreenElement;$('full').innerHTML=`<sv
 document.addEventListener('fullscreenchange',fsIcon);fsIcon();
 $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?document.documentElement.requestFullscreen():ask('This browser has no full screen. On iPhone, use Share > Add to Home Screen.',[['OK']]);
 $('resign').onclick=()=>ask('Resign this game?',[['Resign',()=>{if(net)return send('resign');G.result=(G.bot||opp(replay().turn()))+' resignation';render()}],['Cancel']]);
-$('undo').onclick=()=>{if(net?net.undo=='x':G.undone)return;if(net)return send('undo',{ply:G.moves.length});if(G.bot){if(!G.moves.length||G.result)return;G[replay().turn()]=left(replay().turn());G.moves.pop();if(replay().turn()==G.bot&&G.moves.length)G.moves.pop();G.at=G.moves.length?performance.now():null;view=G.moves.length;sel=null;return render()}(()=>{if(G.result||!G.moves.length)return;const t=replay().turn(),m=opp(t);G[m]=Math.max(1000,G[m]-G.inc);G.moves.pop();G.undone=true;G.at=G.moves.length?performance.now():null;view=G.moves.length;sel=null;shown=view+G.moves[view-1];render()})()};
+$('undo').onclick=()=>{if(net?(net.undo||'').includes(net.color):!G.bot&&G.used.includes(opp(replay().turn())))return;if(net)return send('undo',{ply:G.moves.length});if(G.bot){if(!G.moves.length||G.result)return;G[replay().turn()]=left(replay().turn());G.moves.pop();if(replay().turn()==G.bot&&G.moves.length)G.moves.pop();G.at=G.moves.length?performance.now():null;view=G.moves.length;sel=null;return render()}(()=>{if(G.result||!G.moves.length)return;const t=replay().turn(),m=opp(t);G[m]=Math.max(1000,G[m]-G.inc);G.moves.pop();G.used+=m;G.at=G.moves.length?performance.now():null;view=G.moves.length;sel=null;shown=view+G.moves[view-1];render()})()};
 $('draw').onclick=()=>{if(net)return send('offer');ask('Draw offered. Does the other player accept?',[['Accept',()=>{G.result='d agreement';render()}],['Decline']])};
 function again(){if(net)return send('rematch');G=fresh(G);begin()}$('again').onclick=again;
 function leave(){clearInterval(timer);clearInterval(net?.poll);net?.ch&&net.sb.removeChannel(net.ch);net=null;G=null;localStorage.removeItem('rca_room');show('menu')}
@@ -119,14 +123,12 @@ function apply(d){if(d.ver<net.ver)return;net.ver=d.ver;net.color=d.you;net.away
  const isNew=!G,follow=!G||view==G.moves.length;if(isNew){G=fresh(d);flip=d.you=='b'}
  const back=d.moves.length<G.moves.length;
  if(back)shown=d.moves.length+d.moves.at(-1);
- const declined=net.undo==d.you&&!d.undo&&d.moves.length==G.moves.length&&!d.result;net.undo=d.undo;
+ net.undo=d.undo;
  Object.assign(G,{moves:d.moves,w:d.w,b:d.b,result:d.result,at:d.moves.length?performance.now():null});if(follow||view>d.moves.length)view=d.moves.length;
  if(isNew){begin();ask(`You are ${N[d.you]}. ${d.base/60000} min +${d.inc/1000} sec`,[['OK']])}
  const sig=[d.moves.length,d.result,d.offer,d.rematch,d.undo].join();if(sig!=net.sig){net.sig=sig;sel=null;if(!d.result&&$('dlg').open&&!isNew)$('dlg').close();render();
   if(!d.result){const e=ending(replay());if(e)send('end',{result:e})}
   if(back)ask('A move was undone.',[['OK']]);
-  if(declined)ask('Undo request declined.',[['OK']]);
-  if((d.undo=='w'||d.undo=='b')&&d.undo!=d.you&&!d.result)ask('Your opponent asks to undo the last move.',[['Accept',()=>send('undo_accept',{ply:d.moves.length})],['Decline',()=>send('undo_decline')]]);
   if(d.offer&&d.offer!=d.you&&!d.result)ask('Your opponent offers a draw.',[['Accept',()=>send('accept')],['Decline',()=>send('decline')]]);
   if(d.result&&d.rematch&&d.rematch!=d.you)ask('Your opponent wants a rematch.',[['Accept',()=>send('rematch')],['Main Menu',leave]])}else tick()}
 $('copy').onclick=()=>navigator.clipboard.writeText(net.code);
@@ -193,3 +195,5 @@ function coach(){const el=$('coach');el.hidden=!G.review&&!G.bot;if(G.bot)return
  if(view)button(el,'◀',go(view-1));if(view<G.moves.length)button(el,'▶',go(view+1));
  const n=bad.find(x=>x>view);if(n)button(el,'My next mistake',go(n));
  if(!G.you)button(el,'I played '+N[opp(me)],()=>{G.side=opp(me);flip=G.side=='b';render()})}
+
+try{const v=localStorage.getItem('rca_style');if(v)style(v)}catch(e){}
