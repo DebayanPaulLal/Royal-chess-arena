@@ -14,11 +14,17 @@ function cfg(){$('ct').hidden=$('time').value!='c';$('ci').hidden=$('inc').value
 ['time','inc','color','cmin','csec'].forEach(i=>$(i).oninput=cfg);
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{let g=b.dataset.go;if(g=='online'&&!window.RCA.url)return ask('Online play needs Supabase keys in config.js. See README.',[['OK']]);
  if(g=='hist')history_();if(g=='create'||g=='local'||g=='bot'){mode=g=='create'?'online':g;$('cl').textContent=mode=='local'?'Side at bottom':'Your colour';$('lv').hidden=mode!='bot';opt('color',[['w','White'],['b','Black'],['r','Random']]);$('start').textContent=mode=='online'?'Create Room':'Start Game';cfg();g='setup'}show(g)});
-let three=false;
-async function style(v){const root=document.documentElement;$('theme').value=v;root.classList.toggle('wood',v=='wood');root.classList.toggle('v3',v=='3d');if(v[0]=='#')root.style.setProperty('--d',v);
- try{localStorage.setItem('rca_style',v)}catch(e){}
- if(v=='3d'&&!three){three=true;try{(await import('./board3d.js')).init($('b3'),$('board'),el=>el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true})))}catch(e){three=false;$('b3').replaceChildren();style('wood');ask('3D could not start on this device. Showing the wooden board.',[['OK']])}}}
-$('theme').onchange=e=>style(e.target.value);
+let look={mode:'2d',b3on:'1',theme:'#739552',grain:'0',land:'0'},pics=null,scene=null,mod=null,lookKey='';
+try{Object.assign(look,JSON.parse(localStorage.getItem('rca_look'))||{})}catch(e){}
+const light=()=>look.theme=='#99573a'?'#e9c99c':'#ebecd0';
+async function applyLook(){const root=document.documentElement,three=look.mode=='3d';for(const k in look)$(k).value=look[k];$('b3row').hidden=!three;
+ root.style.setProperty('--d',look.theme);root.style.setProperty('--l',light());root.classList.toggle('wood',look.grain=='1');
+ if(three&&!mod)try{mod=await import('./board3d.js');pics=mod.sprites()}catch(e){mod=null;look.mode='2d';ask('3D could not start on this device. Showing 2D.',[['OK']]);return applyLook()}
+ root.classList.toggle('v3',look.mode=='3d'&&look.b3on=='1');
+ if(look.mode=='3d'&&look.b3on=='1'&&!scene)scene=mod.init($('b3'),$('board'),el=>el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true})),()=>({color:look.theme,light:light(),wood:look.grain}));
+ lookKey=JSON.stringify(look);if(G)render();scene?.refresh()}
+async function turnScreen(){try{if(look.land!='1'){screen.orientation?.unlock?.();return}if(!document.fullscreenElement)await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(e){if(look.land=='1')ask('This browser cannot rotate by itself. Turn your phone sideways.',[['OK']])}}
+for(const k in look)$(k).onchange=e=>{look[k]=e.target.value;try{localStorage.setItem('rca_look',JSON.stringify(look))}catch(x){}k=='land'?turnScreen():applyLook()};
 let anim=260,dropped=false;$('anim').onchange=e=>anim=+e.target.value;
 
 /* sound: generated in the browser, no audio files */
@@ -46,7 +52,7 @@ function replay(n){const c=new Chess(G.fen0);for(const u of G.moves.slice(0,n))c
 function left(col){const c=replay();return Math.max(0,G[col]-(!G.result&&G.at!=null&&c.turn()==col?performance.now()-G.at:0))}
 function material(col){return replay().board().flat().some(p=>p&&p.color==col&&p.type!='k')}
 function ending(c){if(c.isCheckmate())return opp(c.turn())+' checkmate';if(c.isStalemate())return'd stalemate';if(c.isInsufficientMaterial())return'd insufficient material';if(c.isThreefoldRepetition())return'd repetition';if(c.isDraw())return'd fifty-move rule'}
-function begin(){view=G.moves.length;sel=null;shown='';show('game');render();clearInterval(timer);timer=setInterval(tick,200)}
+function begin(){if(look.land=='1'&&!G.review)turnScreen();view=G.moves.length;sel=null;shown='';show('game');render();clearInterval(timer);timer=setInterval(tick,200)}
 $('start').onclick=async()=>{const s=cfg();if(mode=='online')return create(s);const side=s.color=='r'?(Math.random()<.5?'w':'b'):s.color;net=null;flip=side=='b';G=fresh({...s,bot:mode=='bot'?opp(side):null,level:$('level').value});begin()};
 
 function move(from,to,p,auto){if(!auto&&G.bot&&replay().turn()==G.bot)return;if(G.result||view!=G.moves.length)return;const c=replay(),t=c.turn();if(net&&(net.busy||t!=net.color))return;
@@ -57,13 +63,13 @@ function move(from,to,p,auto){if(!auto&&G.bot&&replay().turn()==G.bot)return;if(
  const now=performance.now(),l=G.at==null?G[t]:left(t);if(l<=0)return tick();G[t]=l+G.inc;G.at=now;G.moves.push(u);view++;G.result=ending(replay())||null;render()}
 
 function render(){const c=replay(view),h=replay().history(),last=G.moves[view-1],b=$('board'),legal=sel?c.moves({square:sel,verbose:true}):[];
- const bs=[c.fen(),sel,flip,last].join();if(bs!==b.dataset.bs||!b.firstChild){b.dataset.bs=bs;const taken=last&&b.querySelector(`[data-s=${last.slice(2,4)}] img`);b.innerHTML='';
+ const bs=[c.fen(),sel,flip,last,lookKey].join();if(bs!==b.dataset.bs||!b.firstChild){b.dataset.bs=bs;const taken=last&&b.querySelector(`[data-s=${last.slice(2,4)}] img`);b.innerHTML='';
  for(let r=0;r<8;r++)for(let f=0;f<8;f++){const s=F[flip?7-f:f]+(flip?r+1:8-r),p=c.get(s),d=document.createElement('div');d.className='sq';d.dataset.s=s;
   if((F.indexOf(s[0])+ +s[1])%2)d.classList.add('k');
   if(last&&(last.slice(0,2)==s||last.slice(2,4)==s))d.classList.add('last');if(sel==s)d.classList.add('sel');
   if(legal.some(m=>m.to==s))d.classList.add('dot',...(p?['cap']:[]));
   if(p&&p.type=='k'&&p.color==c.turn()&&c.inCheck())d.classList.add('chk');
-  if(p)d.innerHTML=`<img alt="${N[p.color]} ${p.type}" src="https://chessboardjs.com/img/chesspieces/wikipedia/${p.color}${p.type.toUpperCase()}.png">`;
+  if(p)d.innerHTML=`<img alt="${N[p.color]} ${p.type}" src="${(look.mode=='3d'&&pics?.[p.color+p.type])||`https://chessboardjs.com/img/chesspieces/wikipedia/${p.color}${p.type.toUpperCase()}.png`}">`;
   if(f==0)d.innerHTML+=`<b>${s[1]}</b>`;if(r==7)d.innerHTML+=`<i>${s[0]}</i>`;b.append(d)}
  const key=view+last;if(last&&key!=shown)sfx(c.inCheck()?'check':c.history({verbose:true}).at(-1)?.captured?'capture':'move');
  if(last&&key!=shown&&anim){const q=x=>b.querySelector(`[data-s=${x}]`),a=q(last.slice(0,2)).getBoundingClientRect(),z=q(last.slice(2,4)),y=z.getBoundingClientRect(),img=z.querySelector('img');
@@ -196,4 +202,4 @@ function coach(){const el=$('coach');el.hidden=!G.review&&!G.bot;if(G.bot)return
  const n=bad.find(x=>x>view);if(n)button(el,'My next mistake',go(n));
  if(!G.you)button(el,'I played '+N[opp(me)],()=>{G.side=opp(me);flip=G.side=='b';render()})}
 
-try{const v=localStorage.getItem('rca_style');if(v)style(v)}catch(e){}
+applyLook();
